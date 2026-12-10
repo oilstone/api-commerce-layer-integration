@@ -125,7 +125,7 @@ $client = new CommerceLayer($http, $apiUrl, function (bool $forceRefresh, array 
     ```
 
   - A polymorphic relationship (`null` in the map) never gets a field list, so its records come back in full. If its parent is restricted, its name is still added to the parent's field list so the linkage comes back.
-  - Relationships that share a type share one field list, because JSON:API allows only one `fields[...]` per type. That includes a relationship sharing the primary resource's type, so restricting either restricts both.
+  - Relationships that share a type share one field list, because JSON:API allows only one `fields[...]` per type. That includes a relationship sharing the primary resource's type, so restricting either restricts both. Includes are added to a restricted type's list whichever relationship of that type they're included from, so `with('default_shipping_method:name')` plus an include of `shipments.shipping_method.shipping_zone` sends `fields[shipping_methods]=name,shipping_zone`.
 - Pagination via `limit`/`offset` is converted into `page[size]` and `page[number]` values.
 - Supports retrieving the first record, fetching by id, and generating cache keys for PSR-16 integration.
 

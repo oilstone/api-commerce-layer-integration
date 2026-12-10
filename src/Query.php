@@ -778,63 +778,55 @@ class Query
 
     protected function buildFieldParameters(): array
     {
-        // A resource only gets a fields[...] parameter once fields have been chosen for it,
+        // A resource type only gets a fields[...] parameter once fields have been chosen for it,
         // by select() or by the `relationship:field,field` include syntax. Without one,
         // Commerce Layer returns the full record.
-        $fields = $this->fields;
-        $relationshipFields = $this->relationshipFields;
-
-        $primaryRestricted = $fields !== [];
-        $restrictedRelationships = array_keys(array_filter(
-            $relationshipFields,
-            fn (array $list, int|string $relationship) => $list !== [] && $this->resolveRelationshipType((string) $relationship) !== null,
-            ARRAY_FILTER_USE_BOTH,
-        ));
-
-        // When a resource is restricted, add the relationships being included from it to its
-        // fields so the linkage still comes back.
-        foreach ($this->includes as $include) {
-            $segments = array_values(array_filter(array_map('trim', explode('.', $include))));
-
-            if ($segments === []) {
-                continue;
-            }
-
-            $parent = array_shift($segments);
-
-            if ($primaryRestricted) {
-                $fields[] = $parent;
-            }
-
-            foreach ($segments as $segment) {
-                if (in_array($parent, $restrictedRelationships, true)) {
-                    $relationshipFields[$parent][] = $segment;
-                }
-
-                $parent = $segment;
-            }
-        }
-
-        if ($primaryRestricted && ! in_array($this->identifier, $fields, true)) {
-            array_unshift($fields, $this->identifier);
-        }
-
+        //
+        // fields[...] is keyed by resource type, so the selections for every relationship of a
+        // type (and for the primary resource, if they share its type) form one list, and that
+        // list restricts every record of the type in the response.
         $fieldParameters = [];
 
-        if ($fields) {
-            $fieldParameters[$this->resource] = $fields;
+        if ($this->fields !== []) {
+            $fieldParameters[$this->resource] = $this->fields;
         }
 
-        // fields[...] is keyed by resource type, so relationships sharing a type (or sharing the
-        // primary resource's type) share one list.
-        foreach ($relationshipFields as $relationship => $relationshipFieldsForResource) {
-            if (! in_array($relationship, $restrictedRelationships, true)) {
+        foreach ($this->relationshipFields as $relationship => $relationshipFieldsForResource) {
+            $type = $this->resolveRelationshipType((string) $relationship);
+
+            if ($type === null || $relationshipFieldsForResource === []) {
                 continue;
             }
 
-            $type = $this->resolveRelationshipType($relationship);
-
             $fieldParameters[$type] = array_merge($fieldParameters[$type] ?? [], $relationshipFieldsForResource);
+        }
+
+        $restrictedTypes = array_keys($fieldParameters);
+
+        // Add each included relationship to its parent's type when that type is restricted, so
+        // the linkage still comes back. The parent's type decides this, not the relationship it
+        // was selected through: with default_shipping_method:name, shipments.shipping_method
+        // records are restricted too and still need their shipping_zone linkage. A polymorphic
+        // parent's type is unknown, so nothing is added under it.
+        foreach ($this->includes as $include) {
+            $segments = array_values(array_filter(array_map('trim', explode('.', $include))));
+            $parentType = $this->resource;
+
+            foreach ($segments as $segment) {
+                if ($parentType !== null && in_array($parentType, $restrictedTypes, true)) {
+                    $fieldParameters[$parentType][] = $segment;
+                }
+
+                $parentType = $this->resolveRelationshipType($segment);
+            }
+        }
+
+        // Keep the primary records identifiable whenever their type is restricted.
+        if (
+            isset($fieldParameters[$this->resource])
+            && ! in_array($this->identifier, $fieldParameters[$this->resource], true)
+        ) {
+            array_unshift($fieldParameters[$this->resource], $this->identifier);
         }
 
         foreach ($fieldParameters as $resource => $resourceFields) {

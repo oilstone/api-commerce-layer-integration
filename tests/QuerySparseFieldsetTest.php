@@ -227,7 +227,30 @@ class QuerySparseFieldsetTest extends TestCase
             ->select(['number']);
 
         $this->assertSame([
-            'fields[orders]' => 'id,number,parent_order,status',
+            'fields[orders]' => 'id,number,status,parent_order',
+        ], $this->fieldParameters($query));
+    }
+
+    public function test_includes_under_a_restricted_type_are_added_whichever_relationship_restricted_it(): void
+    {
+        $query = $this->query()
+            ->with('default_shipping_method:name')
+            ->with('shipments.shipping_method.shipping_zone');
+
+        $this->assertSame([
+            'fields[shipping_methods]' => 'name,shipping_zone',
+        ], $this->fieldParameters($query));
+    }
+
+    public function test_a_relationship_restricting_the_primary_type_keeps_primary_linkage_and_identifier(): void
+    {
+        $query = $this->query()
+            ->setRelationshipTypes(['parent_order' => 'orders'])
+            ->with('parent_order:status')
+            ->with('line_items.sku');
+
+        $this->assertSame([
+            'fields[orders]' => 'id,status,parent_order,line_items',
         ], $this->fieldParameters($query));
     }
 
