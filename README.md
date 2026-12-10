@@ -316,9 +316,10 @@ Validate the package using the provided Composer scripts:
 ```bash
 composer validate
 find src -name "*.php" -print0 | xargs -0 -n1 php -l
+composer test
 ```
 
-These commands ensure the manifest is consistent and that all PHP files pass syntax checks.
+These commands ensure the manifest is consistent, that all PHP files pass syntax checks, and that the PHPUnit suite passes. CI runs `composer validate --strict` and `composer test`.
 
 ## Contributing
 Pull requests are welcome! Please ensure that new features include appropriate documentation and remain consistent with the existing architecture. Run the testing commands above before submitting changes.
