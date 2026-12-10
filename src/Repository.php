@@ -9,6 +9,11 @@ use Oilstone\ApiCommerceLayerIntegration\Exceptions\RecordNotFoundException;
 
 class Repository
 {
+    /**
+     * @var array<string, string|null>
+     */
+    protected array $relationshipTypes = [];
+
     public function __construct(
         protected string $resource,
         protected array $defaultConstraints = [],
@@ -38,6 +43,21 @@ class Repository
         $this->defaultIdentifier = $identifier;
 
         return $this;
+    }
+
+    /**
+     * @param  array<string, string|null>  $types  Relationship name => resource type, or null for a polymorphic relationship.
+     */
+    public function setRelationshipTypes(array $types): static
+    {
+        $this->relationshipTypes = $types;
+
+        return $this;
+    }
+
+    public function getRelationshipTypes(): array
+    {
+        return $this->relationshipTypes;
     }
 
     public function setDefaultValues(array $values): static
@@ -74,6 +94,7 @@ class Repository
     public function newQuery(?string $resource = null): Query
     {
         $query = new Query($resource ?? $this->resource, $this->getClient(), $this->defaultIdentifier);
+        $query->setRelationshipTypes($this->relationshipTypes);
 
         if ($this->cacheHandler) {
             $query->setCacheHandler($this->cacheHandler);

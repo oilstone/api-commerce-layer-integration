@@ -21,6 +21,16 @@ class Query
 
     protected array $relationshipFieldsFromIncludes = [];
 
+    /**
+     * The app's resource types for relationships whose name differs from their type, keyed by
+     * relationship name. They are merged over RelationshipTypes::DEFAULTS, and win where both
+     * name a relationship. A null type marks a polymorphic relationship, which is never given a
+     * field list.
+     *
+     * @var array<string, string|null>
+     */
+    protected array $relationshipTypes = [];
+
     protected array $includes = [];
 
     protected array $conditions = [];
@@ -42,7 +52,7 @@ class Query
         $this->resource = $resource;
         $this->client = $client;
         $this->identifier = $identifier;
-        $this->fields = [$identifier];
+        $this->fields = [];
         $this->relationshipFields = [];
         $this->relationshipFieldsFromIncludes = [];
     }
@@ -73,10 +83,6 @@ class Query
     {
         $this->identifier = $identifier;
 
-        if ($this->fields === []) {
-            $this->fields[] = $identifier;
-        }
-
         return $this;
     }
 
@@ -85,6 +91,38 @@ class Query
         $this->cacheHandler = $handler;
 
         return $this;
+    }
+
+    /**
+     * Set the app's relationship types. They are merged over RelationshipTypes::DEFAULTS, and win
+     * where both name a relationship. To key a relationship by its own name instead of a default
+     * type, map it to itself.
+     *
+     * @param  array<string, string|null>  $types  Relationship name => resource type, or null for a polymorphic relationship.
+     */
+    public function setRelationshipTypes(array $types): static
+    {
+        $this->relationshipTypes = $types;
+
+        return $this;
+    }
+
+    /**
+     * The app's relationship types, without the defaults.
+     */
+    public function getRelationshipTypes(): array
+    {
+        return $this->relationshipTypes;
+    }
+
+    /**
+     * The defaults the app's relationship types are merged over.
+     *
+     * @return array<string, string|null>
+     */
+    protected function defaultRelationshipTypes(): array
+    {
+        return RelationshipTypes::DEFAULTS;
     }
 
     public function setCacheOptions(array $options): static
@@ -122,18 +160,8 @@ class Query
             ? $fields
             : array_map('trim', explode(',', (string) $fields));
 
-        if ($fields === []) {
-            return $this;
-        }
-
-        $added = false;
-
         foreach ($fields as $field) {
-            $added = $this->addFieldFromSelection($field) || $added;
-        }
-
-        if ($added && $this->fields === []) {
-            $this->fields[] = $this->identifier;
+            $this->addFieldFromSelection($field);
         }
 
         return $this;
@@ -728,9 +756,11 @@ class Query
         $field = str_replace('->', '.', $field);
 
         if (str_contains($field, '.')) {
-            [$relationship, $relatedField] = explode('.', $field, 2);
-            $relationship = trim($relationship);
-            $relatedField = trim($relatedField);
+            // The field belongs to the last relationship in the path, as with include field lists:
+            // line_items.sku.code selects code on sku.
+            $segments = array_map('trim', explode('.', $field));
+            $relatedField = (string) array_pop($segments);
+            $relationship = (string) array_pop($segments);
 
             if ($relationship === '' || $relatedField === '') {
                 return false;
@@ -748,41 +778,55 @@ class Query
 
     protected function buildFieldParameters(): array
     {
-        $fields = $this->fields;
-        $relationshipFields = $this->relationshipFields;
-
-        foreach ($this->includes as $include) {
-            $segments = array_values(array_filter(array_map('trim', explode('.', $include))));
-
-            if ($segments === []) {
-                continue;
-            }
-
-            $parent = array_shift($segments);
-            $fields[] = $parent;
-
-            foreach ($segments as $segment) {
-                if ($segment === '') {
-                    continue;
-                }
-
-                $relationshipFields[$parent][] = $segment;
-                $parent = $segment;
-            }
-        }
-
+        // A resource type only gets a fields[...] parameter once fields have been chosen for it,
+        // by select() or by the `relationship:field,field` include syntax. Without one,
+        // Commerce Layer returns the full record.
+        //
+        // fields[...] is keyed by resource type, so the selections for every relationship of a
+        // type (and for the primary resource, if they share its type) form one list, and that
+        // list restricts every record of the type in the response.
         $fieldParameters = [];
 
-        if ($fields) {
-            $fieldParameters[$this->resource] = $fields;
+        if ($this->fields !== []) {
+            $fieldParameters[$this->resource] = $this->fields;
         }
 
-        foreach ($relationshipFields as $relationship => $relationshipFieldsForResource) {
-            if (! $relationshipFieldsForResource) {
+        foreach ($this->relationshipFields as $relationship => $relationshipFieldsForResource) {
+            $type = $this->resolveRelationshipType((string) $relationship);
+
+            if ($type === null || $relationshipFieldsForResource === []) {
                 continue;
             }
 
-            $fieldParameters[$relationship] = $relationshipFieldsForResource;
+            $fieldParameters[$type] = array_merge($fieldParameters[$type] ?? [], $relationshipFieldsForResource);
+        }
+
+        $restrictedTypes = array_keys($fieldParameters);
+
+        // Add each included relationship to its parent's type when that type is restricted, so
+        // the linkage still comes back. The parent's type decides this, not the relationship it
+        // was selected through: with default_shipping_method:name, shipments.shipping_method
+        // records are restricted too and still need their shipping_zone linkage. A polymorphic
+        // parent's type is unknown, so nothing is added under it.
+        foreach ($this->includes as $include) {
+            $segments = array_values(array_filter(array_map('trim', explode('.', $include))));
+            $parentType = $this->resource;
+
+            foreach ($segments as $segment) {
+                if ($parentType !== null && in_array($parentType, $restrictedTypes, true)) {
+                    $fieldParameters[$parentType][] = $segment;
+                }
+
+                $parentType = $this->resolveRelationshipType($segment);
+            }
+        }
+
+        // Keep the primary records identifiable whenever their type is restricted.
+        if (
+            isset($fieldParameters[$this->resource])
+            && ! in_array($this->identifier, $fieldParameters[$this->resource], true)
+        ) {
+            array_unshift($fieldParameters[$this->resource], $this->identifier);
         }
 
         foreach ($fieldParameters as $resource => $resourceFields) {
@@ -797,6 +841,23 @@ class Query
         }
 
         return $fieldParameters;
+    }
+
+    /**
+     * The resource type for a relationship: its type from the app's map or else the defaults,
+     * null when it is polymorphic, or its own name when neither maps it.
+     */
+    protected function resolveRelationshipType(string $relationship): ?string
+    {
+        if (array_key_exists($relationship, $this->relationshipTypes)) {
+            $type = $this->relationshipTypes[$relationship];
+        } elseif (array_key_exists($relationship, $defaults = $this->defaultRelationshipTypes())) {
+            $type = $defaults[$relationship];
+        } else {
+            return $relationship;
+        }
+
+        return is_string($type) && trim($type) !== '' ? trim($type) : null;
     }
 
     protected function resolveOperatorSuffix(string $operator): string
