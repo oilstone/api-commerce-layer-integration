@@ -20,6 +20,11 @@ class Resource extends BaseResource
 
     protected array $includes = [];
 
+    /**
+     * @var array<string, string|null>
+     */
+    protected array $relationshipTypes = [];
+
     protected string $identifier = 'id';
 
     protected ?string $transformer = Transformer::class;
@@ -75,6 +80,10 @@ class Resource extends BaseResource
 
         if (method_exists($repository, 'setDefaultFields')) {
             $repository->setDefaultFields($repository->getDefaultFields());
+        }
+
+        if (method_exists($repository, 'setRelationshipTypes')) {
+            $repository->setRelationshipTypes(array_merge($this->relationshipTypes(), $this->relationshipTypes));
         }
 
         $cacheHandler = $this->getCacheHandler();
@@ -134,6 +143,24 @@ class Resource extends BaseResource
     public function setIncludes(array $includes): static
     {
         $this->includes = $includes;
+
+        return $this;
+    }
+
+    /**
+     * Resource types of this resource's relationships whose name differs from their type, keyed by
+     * relationship name, e.g. ['customer' => 'customers']. Use null for a polymorphic relationship.
+     *
+     * @return array<string, string|null>
+     */
+    public function relationshipTypes(): array
+    {
+        return [];
+    }
+
+    public function setRelationshipTypes(array $types): static
+    {
+        $this->relationshipTypes = $types;
 
         return $this;
     }

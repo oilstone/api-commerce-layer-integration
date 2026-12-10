@@ -13,7 +13,8 @@
     "require-dev": {
         "laravel/framework": "^13.17",
         "oilstone/api-resource-loader": "^5.3",
-        "oilstone/system-status": "^2.0.0-beta.3"
+        "oilstone/system-status": "^2.0.0-beta.3",
+        "phpunit/phpunit": "^13.5"
     },
     "suggest": {
         "oilstone/system-status": "Enables the Commerce Layer health check monitor"
@@ -23,6 +24,14 @@
         "psr-4": {
             "Oilstone\\ApiCommerceLayerIntegration\\": "src/"
         }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Oilstone\\ApiCommerceLayerIntegration\\Tests\\": "tests/"
+        }
+    },
+    "scripts": {
+        "test": "phpunit"
     },
     "extra": {
         "laravel": {

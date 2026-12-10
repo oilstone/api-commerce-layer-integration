@@ -107,14 +107,109 @@ $client = new CommerceLayer($http, $apiUrl, function (bool $forceRefresh, array 
 `Query` offers a fluent interface for constructing JSON:API compliant requests:
 
 - `where`, `orWhere`, and collection helpers (`whereIn`, `whereNotIn`, etc.) compile into Commerce Layer filter parameters.
-- `with` registers relationship includes; `select` applies sparse fieldsets for the primary resource.
+- `with` registers relationship includes; `select` applies sparse fieldsets.
+- A `fields[...]` parameter is only sent for a resource once fields have been selected for it. Without a selection, Commerce Layer returns full records, includes and all.
+  - `select(['coupon_code'])` restricts the primary resource. The identifier is added for you, and so is each included relationship's name so its linkage still comes back: with `line_items.sku` included this sends `fields[orders]=id,coupon_code,line_items`.
+  - `select(['line_items.quantity'])` or `with('line_items:quantity,metadata')` restricts that relationship only. Nested includes are added in the same way, so `line_items.quantity` plus an include of `line_items.sku` sends `fields[line_items]=quantity,sku`.
+  - `select([])` clears the selection and goes back to full records. Field lists given through `with('relationship:field,field')` are kept.
+  - A field belongs to the last relationship in its path: `line_items.sku.code` selects `code` on `sku`.
+- `fields[...]` is keyed by resource type, so a relationship's field list is keyed by the relationship's type. The package ships types for the relationships whose name differs from their type ([listed below](#default-relationship-types)), so `with('customer:email')` sends `fields[customers]=email`. A relationship that isn't mapped is keyed by its own name, which is right whenever the name and type match (`line_items`, `shipments`).
+  - Add or override types with `setRelationshipTypes()` on the query or repository (or `relationshipTypes()` on an API resource loader resource). Your entries are merged over the defaults, and win where both name a relationship:
+
+    ```php
+    $repository->setRelationshipTypes([
+        'loyalty_card' => 'gift_cards', // add one the defaults don't cover
+        'item' => 'skus',               // override a default
+        'customer' => 'customer',       // map to itself to key by its own name
+    ]);
+    ```
+
+  - A polymorphic relationship (`null` in the map) never gets a field list, so its records come back in full. If its parent is restricted, its name is still added to the parent's field list so the linkage comes back.
+  - Relationships that share a type share one field list, because JSON:API allows only one `fields[...]` per type. That includes a relationship sharing the primary resource's type, so restricting either restricts both.
 - Pagination via `limit`/`offset` is converted into `page[size]` and `page[number]` values.
 - Supports retrieving the first record, fetching by id, and generating cache keys for PSR-16 integration.
+
+#### Default relationship types
+`RelationshipTypes::DEFAULTS` was taken from the type definitions in `@commercelayer/sdk` 8.1.0. It covers the relationships of coupons, coupon codes, SKU list and free gift/shipping promotion rules and promotions, inventory models and stock locations, line items, markets, orders, prices, price lists and frequency tiers, shipments, shipping methods, SKUs, SKU lists and their items, stock items and reservations, and wire transfers. Relationships whose name matches their type are left out.
+
+<details>
+<summary>Show the 66 relationships</summary>
+
+| Relationship | Type | On |
+|---|---|---|
+| `adjustment` | `adjustments` | line_items |
+| `available_customer_payment_sources` | `customer_payment_sources` | orders |
+| `available_free_bundles` | `bundles` | orders |
+| `available_free_skus` | `skus` | orders |
+| `available_payment_methods` | `payment_methods` | orders |
+| `available_payment_settings` | polymorphic (`null`) | orders |
+| `available_shipping_methods` | `shipping_methods` | shipments |
+| `base_price_list` | `price_lists` | markets |
+| `billing_address` | `addresses` | orders |
+| `bundle` | `bundles` | line_items |
+| `coupon_codes_promotion_rule` | `coupon_codes_promotion_rules` | free_shipping_promotions, free_gift_promotions |
+| `coupon_recipient` | `coupon_recipients` | coupons |
+| `custom_promotion_rule` | `custom_promotion_rules` | free_shipping_promotions, free_gift_promotions |
+| `customer` | `customers` | orders, sku_lists |
+| `customer_group` | `customer_groups` | markets |
+| `default_payment_method` | `payment_methods` | orders, markets |
+| `default_shipping_method` | `shipping_methods` | orders, markets |
+| `delivery_lead_time` | `delivery_lead_times` | shipments |
+| `delivery_lead_time_for_shipment` | `delivery_lead_times` | shipping_methods |
+| `discount_engine` | `talon_one_accounts` | markets |
+| `discount_engine_item` | `discount_engine_items` | orders |
+| `geocoder` | polymorphic (`null`) | markets |
+| `gift_card` | `gift_cards` | line_items |
+| `inventory_model` | `inventory_models` | markets, inventory_stock_locations |
+| `inventory_stock_location` | `inventory_stock_locations` | shipments |
+| `item` | polymorphic (`null`) | line_items |
+| `jwt_customer` | `customers` | prices, skus |
+| `jwt_markets` | `markets` | prices, skus |
+| `jwt_stock_locations` | `stock_locations` | prices, skus |
+| `line_item` | `line_items` | stock_reservations |
+| `market` | `markets` | orders, shipping_methods, free_shipping_promotions, free_gift_promotions |
+| `merchant` | `merchants` | markets |
+| `order` | `orders` | line_items, shipments, stock_reservations, wire_transfers |
+| `order_amount_promotion_rule` | `order_amount_promotion_rules` | free_shipping_promotions, free_gift_promotions |
+| `order_factories` | polymorphic (`null`) | orders |
+| `order_subscription` | `order_subscriptions` | orders |
+| `order_validation_rules` | `billing_info_validation_rules` | markets |
+| `origin_address` | `addresses` | shipments |
+| `payment_method` | `payment_methods` | orders, line_items |
+| `payment_source` | polymorphic (`null`) | orders |
+| `payment_transactions` | polymorphic (`null`) | orders |
+| `pickup` | `easypost_pickups` | shipments |
+| `price` | `prices` | price_frequency_tiers |
+| `price_list` | `price_lists` | markets, prices |
+| `price_tiers` | polymorphic (`null`) | prices |
+| `promotion` | polymorphic (`null`) | coupon_codes_promotion_rules, sku_list_promotion_rules |
+| `promotion_rule` | `coupon_codes_promotion_rules` | coupons |
+| `promotion_rules` | polymorphic (`null`) | free_shipping_promotions, free_gift_promotions |
+| `reserved_stock` | `reserved_stocks` | stock_items, stock_reservations |
+| `shipment` | `shipments` | line_items |
+| `shipping_address` | `addresses` | orders, shipments |
+| `shipping_category` | `shipping_categories` | shipments, shipping_methods, skus |
+| `shipping_method` | `shipping_methods` | shipments |
+| `shipping_method_tiers` | `shipping_weight_tiers` | shipping_methods |
+| `shipping_zone` | `shipping_zones` | shipping_methods |
+| `sku` | `skus` | line_items, prices, sku_list_items, stock_items, stock_reservations |
+| `sku_list` | `sku_lists` | sku_list_items, sku_list_promotion_rules, free_shipping_promotions, free_gift_promotions |
+| `sku_list_promotion_rule` | `sku_list_promotion_rules` | free_shipping_promotions, free_gift_promotions |
+| `stock_item` | `stock_items` | stock_reservations |
+| `stock_line_item` | `stock_line_items` | stock_reservations |
+| `stock_location` | `stock_locations` | shipments, shipping_methods, stock_items, inventory_stock_locations |
+| `stock_transfer` | `stock_transfers` | stock_reservations |
+| `store` | `stores` | orders |
+| `subscription_model` | `subscription_models` | markets |
+| `tax_calculator` | polymorphic (`null`) | markets |
+| `transactions` | polymorphic (`null`) | orders |
+
+</details>
 
 ### Repositories
 `Repository` encapsulates common patterns when working with a specific Commerce Layer resource:
 
-- Configure defaults for constraints, includes, identifier field, and payload values when instantiating or via setters.
+- Configure defaults for constraints, includes, identifier field, and payload values when instantiating or via setters, plus relationship types for sparse fieldsets via `setRelationshipTypes()`.
 - Generate new `Query` instances with defaults applied and layer in ad-hoc options (conditions, includes, sorting, pagination, cache options).
 - Convenience methods for `find`, `findOrFail`, `get`, `getById`, `create`, `update`, and `delete`.
 - Automatic cache handler propagation to the underlying client when provided.

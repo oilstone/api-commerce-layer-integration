@@ -35,6 +35,11 @@ class Repository implements RepositoryInterface
 
     protected array $defaultFields = [];
 
+    /**
+     * @var array<string, string|null>
+     */
+    protected array $relationshipTypes = [];
+
     protected array $defaultValues = [];
 
     protected ?QueryCacheHandler $cacheHandler = null;
@@ -142,6 +147,21 @@ class Repository implements RepositoryInterface
         $this->identifier = $identifier;
 
         return $this;
+    }
+
+    /**
+     * @param  array<string, string|null>  $types  Relationship name => resource type, or null for a polymorphic relationship.
+     */
+    public function setRelationshipTypes(array $types): static
+    {
+        $this->relationshipTypes = $types;
+
+        return $this;
+    }
+
+    public function getRelationshipTypes(): array
+    {
+        return $this->relationshipTypes;
     }
 
     public function getIdentifier(): string
@@ -379,7 +399,7 @@ class Repository implements RepositoryInterface
             throw new ObjectNotSpecifiedException('A resource must be specified before executing a query.');
         }
 
-        return new BaseRepository(
+        return (new BaseRepository(
             $resource,
             $this->defaultConstraints,
             $this->defaultIncludes,
@@ -387,7 +407,7 @@ class Repository implements RepositoryInterface
             $this->identifier,
             $this->cacheHandler,
             $this->getClient(),
-        );
+        ))->setRelationshipTypes($this->relationshipTypes);
     }
 
     protected function newQuery(?string $resource = null): Query
